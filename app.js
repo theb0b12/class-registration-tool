@@ -17,6 +17,10 @@ const START_HOUR = 8;
 const END_HOUR = 20;
 const HOUR_HEIGHT = 72; // 72px per hour (1.2px per minute)
 
+// Safety caps so very large course lists can't freeze the page
+const MAX_SCHEDULES = 50000;
+const MAX_SEARCH_STEPS = 1000000;
+
 // DOM Elements
 const courseForm = document.getElementById("course-form");
 const formModeLabel = document.getElementById("form-mode-label");
@@ -144,7 +148,7 @@ courseForm.addEventListener("submit", (e) => {
             name,
             sections,
             enabled: true, // default to included in generation
-            color: COLORS[courses.length % COLORS.length]
+            color: getNextColor()
         });
         courseForm.reset();
         resetSectionInputs();
@@ -196,7 +200,7 @@ function createSectionRow(data = null) {
 
     div.innerHTML = `
         <div class="section-header">
-            <input type="text" class="section-name" placeholder="Section (e.g. A or Lab 1)" value="${secName}">
+            <input type="text" class="section-name" placeholder="Section (e.g. A or Lab 1)" value="${escapeHtml(secName)}">
             <button type="button" class="remove-section-btn" title="Remove section" aria-label="Remove section">&times;</button>
         </div>
         <div class="day-presets">
@@ -348,6 +352,17 @@ function updateEndTime(group) {
     }
 }
 
+// The first color used by the fewest courses
+function getNextColor() {
+    const uses = COLORS.map(color => courses.filter(c => c.color === color).length);
+    return COLORS[uses.indexOf(Math.min(...uses))];
+}
+
+function escapeHtml(text) {
+    const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return String(text).replace(/[&<>"']/g, ch => entities[ch]);
+}
+
 function saveAndRefresh() {
     localStorage.setItem("optimizer_courses", JSON.stringify(courses));
     renderCourseList();
@@ -367,7 +382,7 @@ function renderCourseList() {
             <span class="course-item-info">
                 <input type="checkbox" class="course-toggle" data-id="${course.id}" ${isEnabled ? "checked" : ""} title="Include in schedule generation">
                 <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${course.color};flex-shrink:0;"></span>
-                <strong>${course.name}</strong> (${course.sections.length} opt${course.sections.length > 1 ? 's' : ''})
+                <strong>${escapeHtml(course.name)}</strong> (${course.sections.length} opt${course.sections.length > 1 ? 's' : ''})
             </span>
             <div class="course-actions">
                 <button type="button" class="edit-btn" onclick="editCourse(${course.id})">Edit</button>
@@ -409,41 +424,6 @@ function generateSchedules() {
         return;
     }
 
-    const orderedCourses = [...activeCourses].sort((a, b) => a.sections.length - b.sections.length);
-    const validSchedules = [];
-
-    function search(courseIndex, currentSchedule) {
-        if (courseIndex === orderedCourses.length) {
-            validSchedules.push([...currentSchedule]);
-            return;
-        }
-
-        const course = orderedCourses[courseIndex];
-        for (const section of course.sections) {
-            if (!hasConflict(section, currentSchedule)) {
-                currentSchedule.push({ 
-                    courseName: course.name, 
-                    color: course.color, 
-                    ...section 
-                });
-                search(courseIndex + 1, currentSchedule);
-                currentSchedule.pop();
-            }
-        }
-    }
-
-    search(0, []);
-
-    if (validSchedules.length === 0) {
-        clearResults();
-        showMessage(
-            resultsMessage,
-            "No schedule is possible without time overlaps.",
-            findCourseConflicts(activeCourses)
-        );
-        return;
-    }
-
     // Read new constraint inputs
     const maxDailyHoursInput = document.getElementById("max-daily-hours").value;
     const maxDailyMinutes = maxDailyHoursInput ? parseFloat(maxDailyHoursInput) * 60 : null;
@@ -482,33 +462,35 @@ function generateSchedules() {
         }
     ].filter(Boolean);
 
-    const evaluated = [];
-    const rejected = []; // limits broken by each rejected schedule
-    validSchedules.forEach(sched => {
-        const metrics = getScheduleMetrics(sched);
-        const broken = limits.filter(limit => limit.breaks(sched, metrics));
+    // Limits are checked during the search, so failing branches are dropped early.
+    // This is safe because adding a class never fixes a broken limit.
+    const needsMetrics = maxDailyMinutes !== null || maxConsecutiveMinutesLimit !== null;
+    const withinLimits = sched => {
+        const metrics = needsMetrics ? getScheduleMetrics(sched) : null;
+        return !limits.some(limit => limit.breaks(sched, metrics));
+    };
 
-        if (broken.length > 0) {
-            rejected.push(broken);
-        } else {
-            evaluated.push({ schedule: sched, metrics });
-        }
-    });
+    const { schedules, truncated } = searchSchedules(activeCourses, withinLimits);
 
-    if (evaluated.length === 0) {
+    if (schedules.length === 0) {
         clearResults();
-        showMessage(
-            resultsMessage,
-            `Your limits ruled out every schedule (${rejected.length} without overlaps).`,
-            describeLimits(limits, rejected)
-        );
+        if (truncated && limits.length > 0) {
+            showMessage(resultsMessage, "Too many combinations to check them all, and none found so far fit your limits. Uncheck a course or loosen a limit.");
+        } else {
+            explainNoSchedules(activeCourses, limits);
+        }
         return;
     }
 
     hideMessage(resultsMessage);
+    if (truncated) {
+        showMessage(resultsMessage, `Too many combinations to check them all. Ranking the ${schedules.length} found first. Add limits or uncheck courses to narrow it down.`);
+    }
 
-    const maxGap = Math.max(1, ...evaluated.map(e => e.metrics.totalGapMinutes));
-    const maxSpan = Math.max(1, ...evaluated.map(e => e.metrics.totalSpanMinutes));
+    const evaluated = schedules.map(schedule => ({ schedule, metrics: getScheduleMetrics(schedule) }));
+
+    const maxGap = evaluated.reduce((max, e) => Math.max(max, e.metrics.totalGapMinutes), 1);
+    const maxSpan = evaluated.reduce((max, e) => Math.max(max, e.metrics.totalSpanMinutes), 1);
 
     evaluated.forEach(item => {
         item.score = calculateNormalizedScore(
@@ -523,6 +505,71 @@ function generateSchedules() {
     navControls.classList.remove("hidden");
     metricsBar.classList.remove("hidden");
     displaySchedule(0);
+}
+
+// Depth-first search for non-overlapping schedules that pass `accept`
+function searchSchedules(activeCourses, accept) {
+    const orderedCourses = [...activeCourses].sort((a, b) => a.sections.length - b.sections.length);
+    const schedules = [];
+    const current = [];
+    let steps = 0;
+    let truncated = false;
+
+    // A course with no acceptable section means there is nothing to search
+    const options = orderedCourses.map(course =>
+        course.sections.filter(section => accept([section]))
+    );
+    if (options.some(sections => sections.length === 0)) return { schedules, truncated };
+
+    function search(courseIndex) {
+        if (courseIndex === orderedCourses.length) {
+            if (schedules.length >= MAX_SCHEDULES) truncated = true;
+            else schedules.push([...current]);
+            return;
+        }
+
+        const course = orderedCourses[courseIndex];
+        for (const section of options[courseIndex]) {
+            if (truncated) return;
+            if (++steps > MAX_SEARCH_STEPS) {
+                truncated = true;
+                return;
+            }
+            if (hasConflict(section, current)) continue;
+
+            current.push({ courseName: course.name, color: course.color, ...section });
+            if (accept(current)) search(courseIndex + 1);
+            current.pop();
+        }
+    }
+
+    search(0);
+    return { schedules, truncated };
+}
+
+// Only runs when nothing was found: search again without limits to see why
+function explainNoSchedules(activeCourses, limits) {
+    const { schedules, truncated } = searchSchedules(activeCourses, () => true);
+
+    if (schedules.length === 0) {
+        if (truncated) {
+            showMessage(resultsMessage, "Too many combinations to check them all, and no schedule without overlaps was found. Try unchecking a course.");
+        } else {
+            showMessage(resultsMessage, "No schedule is possible without time overlaps.", findCourseConflicts(activeCourses));
+        }
+        return;
+    }
+
+    const rejected = schedules.map(sched => {
+        const metrics = getScheduleMetrics(sched);
+        return limits.filter(limit => limit.breaks(sched, metrics));
+    });
+    const sample = truncated ? ", partial check" : "";
+    showMessage(
+        resultsMessage,
+        `Your limits ruled out every schedule (${rejected.length} without overlaps${sample}).`,
+        describeLimits(limits, rejected)
+    );
 }
 
 // One line per limit that rejected something, plus what to do about it
@@ -697,7 +744,7 @@ function renderGrid(schedule = []) {
 
             block.style.top = `${topPx}px`;
             block.style.height = `${Math.max(heightPx, 36)}px`;
-            block.innerHTML = `<strong>${item.courseName}</strong> · ${item.name}<br>${formatDisplayTime(item.startMinutes)} - ${formatDisplayTime(item.endMinutes)}`;
+            block.innerHTML = `<strong>${escapeHtml(item.courseName)}</strong> · ${escapeHtml(item.name)}<br>${formatDisplayTime(item.startMinutes)} - ${formatDisplayTime(item.endMinutes)}`;
 
             dayCol.appendChild(block);
         });

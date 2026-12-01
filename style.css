@@ -123,21 +123,6 @@ select {
 }
 
 
-.time-picker input[type="time"] {
-    flex: 1;
-    min-width: 0;
-    width: auto;
-    padding: 6px 8px;
-    font-size: 0.85rem;
-}
-
-.duration-select {
-    flex: 0 0 auto;
-    width: auto;
-    padding: 6px 8px;
-    font-size: 0.85rem;
-}
-
 .end-time[readonly] {
     background-color: #f1f5f9;
     color: var(--text-muted);
@@ -256,6 +241,7 @@ select {
 .time-picker input[type="time"] {
     flex: 1 1 115px;
     min-width: 110px;
+    width: auto;
     padding: 6px 8px;
     font-size: 0.85rem;
 }
