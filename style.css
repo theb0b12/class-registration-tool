@@ -190,8 +190,11 @@ select {
 
 .course-list {
     list-style: none;
-    max-height: 200px;
+    max-height: 360px;
     overflow-y: auto;
+    padding-right: 10px;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
 }
 
 
@@ -205,6 +208,15 @@ select {
     color: var(--danger);
     cursor: pointer;
     font-weight: bold;
+    font-size: 1.1rem;
+    line-height: 1;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+}
+
+.delete-btn:hover {
+    background: #fef2f2;
 }
 
 .results-header {
@@ -268,8 +280,15 @@ select {
 }
 
 /* Course List Edit/Delete Actions */
+/* Long names truncate so the buttons stay in place */
+.course-item-info strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .course-item {
     display: flex;
+    gap: 8px;
     justify-content: space-between;
     align-items: center;
     padding: 8px 0;
@@ -390,12 +409,14 @@ select {
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .course-toggle {
+    flex-shrink: 0;
     cursor: pointer;
     width: 16px;
     height: 16px;
