@@ -1,7 +1,3 @@
-// ==========================================
-// SCHEDULE OPTIMIZER - app.js
-// ==========================================
-
 let courses = JSON.parse(localStorage.getItem("optimizer_courses")) || [];
 let generatedSchedules = [];
 let currentScheduleIndex = 0;
@@ -185,9 +181,7 @@ nextBtn.addEventListener("click", () => {
     }
 });
 
-// ==========================================
 // COURSE EDITING & FORM HELPERS
-// ==========================================
 
 function createSectionRow(data = null) {
     const div = document.createElement("div");
@@ -401,9 +395,7 @@ window.deleteCourse = function(id) {
     clearResults();
 };
 
-// ==========================================
 // BRANCH-AND-BOUND OPTIMIZATION ENGINE
-// ==========================================
 
 function clearResults() {
     generatedSchedules = [];
