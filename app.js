@@ -115,6 +115,7 @@ courseForm.addEventListener("submit", (e) => {
             id: Date.now(),
             name,
             sections,
+            enabled: true, // default to included in generation
             color: COLORS[courses.length % COLORS.length]
         });
         courseForm.reset();
@@ -123,24 +124,6 @@ courseForm.addEventListener("submit", (e) => {
 
     saveAndRefresh();
     if (generatedSchedules.length > 0) generateSchedules();
-
-    if (editingCourseId !== null) {
-        const idx = courses.findIndex(c => c.id === editingCourseId);
-        if (idx !== -1) {
-            courses[idx] = { ...courses[idx], name, sections };
-        }
-        exitEditMode();
-    } else {
-        courses.push({
-            id: Date.now(),
-            name,
-            sections,
-            enabled: true, // default to included in generation
-            color: COLORS[courses.length % COLORS.length]
-        });
-        courseForm.reset();
-        resetSectionInputs();
-    }
 });
 
 // Clear All Courses
