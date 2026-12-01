@@ -6,6 +6,7 @@ let courses = JSON.parse(localStorage.getItem("optimizer_courses")) || [];
 let generatedSchedules = [];
 let currentScheduleIndex = 0;
 let editingCourseId = null;
+let autoRegenerate = false; // re-run after course changes once Generate has been used
 
 const COLORS = [
     "#2563eb", "#10b981", "#8b5cf6", "#f59e0b", 
@@ -32,13 +33,16 @@ const scheduleCounter = document.getElementById("schedule-counter");
 const prevBtn = document.getElementById("prev-schedule");
 const nextBtn = document.getElementById("next-schedule");
 const metricsBar = document.getElementById("schedule-metrics");
+const formMessage = document.getElementById("form-message");
+const resultsMessage = document.getElementById("results-message");
+
+const DAY_PRESETS = { "MWF": ["M", "W", "F"], "T/Th": ["T", "Th"] };
 
 // Initialization
 document.addEventListener("DOMContentLoaded", () => {
     renderCourseList();
-    renderEmptyGrid();
-    const initialGroup = sectionsContainer.querySelector(".section-input-group");
-    if (initialGroup) updateEndTime(initialGroup);
+    renderGrid();
+    resetSectionInputs();
 
     courseList.addEventListener("change", (e) => {
     if (e.target.classList.contains("course-toggle")) {
@@ -47,7 +51,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (course) {
             course.enabled = e.target.checked;
             saveAndRefresh();
-            if (generatedSchedules.length > 0) generateSchedules();
+            if (autoRegenerate) generateSchedules();
         }
     }
 });
@@ -61,9 +65,23 @@ sectionsContainer.addEventListener("input", (e) => {
     }
 });
 
-// Add Section Row
+// Day shortcuts and section removal
+sectionsContainer.addEventListener("click", (e) => {
+    const group = e.target.closest(".section-input-group");
+    if (!group) return;
+
+    if (e.target.classList.contains("remove-section-btn")) {
+        group.remove();
+        hideMessage(formMessage);
+    } else if (e.target.classList.contains("day-preset")) {
+        selectDayPreset(group, e.target.dataset.preset);
+    }
+});
+
+// Add Section Row, starting at the next hour slot after the last section
 addMeetingBtn.addEventListener("click", () => {
-    const group = createSectionRow();
+    const groups = sectionsContainer.querySelectorAll(".section-input-group");
+    const group = createSectionRow(getNextSectionDefaults(groups[groups.length - 1]));
     sectionsContainer.appendChild(group);
 });
 
@@ -73,10 +91,12 @@ cancelEditBtn.addEventListener("click", exitEditMode);
 // Handle Course Form Submission (Create or Update)
 courseForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    hideMessage(formMessage);
     const name = document.getElementById("course-name").value.trim();
     const sectionGroups = sectionsContainer.querySelectorAll(".section-input-group");
     
     const sections = [];
+    const skipped = [];
     sectionGroups.forEach((group, idx) => {
         const secName = group.querySelector(".section-name").value.trim() || `Sec ${idx + 1}`;
         const days = Array.from(group.querySelectorAll(".day-picker input:checked")).map(cb => cb.value);
@@ -96,11 +116,19 @@ courseForm.addEventListener("submit", (e) => {
                 startMinutes,
                 endMinutes
             });
+        } else {
+            skipped.push(secName);
         }
     });
 
     if (sections.length === 0) {
-        alert("Please select at least one day and a start time for a section.");
+        showMessage(formMessage, "Please select at least one day and a start time for a section.");
+        return;
+    }
+
+    if (skipped.length > 0 && !confirm(
+        `These sections are missing days or a start time and will not be saved: ${skipped.join(", ")}\n\nSave anyway?`
+    )) {
         return;
     }
 
@@ -123,19 +151,17 @@ courseForm.addEventListener("submit", (e) => {
     }
 
     saveAndRefresh();
-    if (generatedSchedules.length > 0) generateSchedules();
+    if (autoRegenerate) generateSchedules();
 });
 
 // Clear All Courses
 clearAllBtn.addEventListener("click", () => {
     if (courses.length === 0 || confirm("Are you sure you want to clear all saved courses?")) {
         courses = [];
-        generatedSchedules = [];
+        autoRegenerate = false;
         exitEditMode();
         saveAndRefresh();
-        renderEmptyGrid();
-        navControls.classList.add("hidden");
-        metricsBar.classList.add("hidden");
+        clearResults();
     }
 });
 
@@ -165,11 +191,20 @@ function createSectionRow(data = null) {
     const secName = data ? data.name : "";
     const startTime = data ? data.startTime : "08:00";
     const duration = data ? (data.duration || (data.endMinutes - data.startMinutes)) : 50;
-    const selectedDays = data ? data.days : [];
+    const selectedDays = data && data.days ? data.days : [];
+    const preset = getDayPreset(selectedDays);
 
     div.innerHTML = `
-        <input type="text" class="section-name" placeholder="Section (e.g. A or Lab 1)" value="${secName}">
-        <div class="day-picker">
+        <div class="section-header">
+            <input type="text" class="section-name" placeholder="Section (e.g. A or Lab 1)" value="${secName}">
+            <button type="button" class="remove-section-btn" title="Remove section" aria-label="Remove section">&times;</button>
+        </div>
+        <div class="day-presets">
+            ${[...Object.keys(DAY_PRESETS), "Custom"].map(p => `
+                <button type="button" class="day-preset ${preset === p ? "active" : ""}" data-preset="${p}" aria-pressed="${preset === p}">${p}</button>
+            `).join("")}
+        </div>
+        <div class="day-picker ${preset === "Custom" ? "" : "hidden"}">
             ${["M", "T", "W", "Th", "F"].map(d => `
                 <label><input type="checkbox" value="${d}" ${selectedDays.includes(d) ? "checked" : ""}> ${d}</label>
             `).join("")}
@@ -188,9 +223,68 @@ function createSectionRow(data = null) {
     return div;
 }
 
+// Which shortcut matches these days (null when none are selected)
+function getDayPreset(days) {
+    if (days.length === 0) return null;
+    const match = Object.keys(DAY_PRESETS).find(key => DAY_PRESETS[key].join() === days.join());
+    return match || "Custom";
+}
+
+function selectDayPreset(group, preset) {
+    group.querySelectorAll(".day-preset").forEach(btn => {
+        const isActive = btn.dataset.preset === preset;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-pressed", isActive);
+    });
+
+    // "Custom" keeps the current checks and reveals the individual days
+    if (DAY_PRESETS[preset]) {
+        group.querySelectorAll(".day-picker input").forEach(cb => {
+            cb.checked = DAY_PRESETS[preset].includes(cb.value);
+        });
+    }
+    group.querySelector(".day-picker").classList.toggle("hidden", preset !== "Custom");
+}
+
+// Same length as the previous section, starting the next whole hour slot after it
+function getNextSectionDefaults(previous) {
+    if (!previous) return null;
+    const startTime = previous.querySelector(".start-time").value;
+    const duration = parseInt(previous.querySelector(".duration-select").value, 10);
+    if (!startTime) return null;
+
+    const nextStart = timeToMinutes(startTime) + Math.ceil(duration / 60) * 60;
+    return {
+        name: "",
+        days: [],
+        startTime: nextStart < 24 * 60 ? minutesToTimeStr(nextStart) : startTime,
+        duration
+    };
+}
+
+function showMessage(element, text, details = []) {
+    element.textContent = text;
+    if (details.length > 0) {
+        const list = document.createElement("ul");
+        details.forEach(detail => {
+            const item = document.createElement("li");
+            item.textContent = detail;
+            list.appendChild(item);
+        });
+        element.appendChild(list);
+    }
+    element.classList.remove("hidden");
+    element.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function hideMessage(element) {
+    element.classList.add("hidden");
+}
+
 window.editCourse = function(id) {
     const course = courses.find(c => c.id === id);
     if (!course) return;
+    hideMessage(formMessage);
 
     editingCourseId = id;
     document.getElementById("course-name").value = course.name;
@@ -207,6 +301,7 @@ window.editCourse = function(id) {
 };
 
 function exitEditMode() {
+    hideMessage(formMessage);
     editingCourseId = null;
     formModeLabel.textContent = "Course Name / Code";
     saveCourseBtn.textContent = "Save Course";
@@ -287,21 +382,30 @@ window.deleteCourse = function(id) {
     if (editingCourseId === id) exitEditMode();
     courses = courses.filter(c => c.id !== id);
     saveAndRefresh();
-    generatedSchedules = [];
-    renderEmptyGrid();
-    navControls.classList.add("hidden");
-    metricsBar.classList.add("hidden");
+    autoRegenerate = false;
+    clearResults();
 };
 
 // ==========================================
 // BRANCH-AND-BOUND OPTIMIZATION ENGINE
 // ==========================================
 
+function clearResults() {
+    generatedSchedules = [];
+    currentScheduleIndex = 0;
+    hideMessage(resultsMessage);
+    renderGrid();
+    navControls.classList.add("hidden");
+    metricsBar.classList.add("hidden");
+}
+
 function generateSchedules() {
+    autoRegenerate = true;
     const activeCourses = courses.filter(c => c.enabled !== false);
     
     if (activeCourses.length === 0) {
-        alert("Please enable at least one course to generate schedules.");
+        clearResults();
+        showMessage(resultsMessage, "Please enable at least one course to generate schedules.");
         return;
     }
 
@@ -331,7 +435,12 @@ function generateSchedules() {
     search(0, []);
 
     if (validSchedules.length === 0) {
-        alert("No valid schedule combinations found without time overlaps.");
+        clearResults();
+        showMessage(
+            resultsMessage,
+            "No schedule is possible without time overlaps.",
+            findCourseConflicts(activeCourses)
+        );
         return;
     }
 
@@ -353,27 +462,50 @@ function generateSchedules() {
     const weightDaysOff = parseFloat(document.getElementById("weight-days-off").value);
     const timePref = document.getElementById("pref-time").value;
 
+    // Each active limit, with a test for whether a schedule breaks it
+    const limits = [
+        minStartMinutes !== null && {
+            label: `Must Start After (${formatDisplayTime(minStartMinutes)})`,
+            breaks: sched => sched.some(s => s.startMinutes < minStartMinutes)
+        },
+        maxEndMinutes !== null && {
+            label: `Must Finish By (${formatDisplayTime(maxEndMinutes)})`,
+            breaks: sched => sched.some(s => s.endMinutes > maxEndMinutes)
+        },
+        maxDailyMinutes !== null && {
+            label: `Max Hours at School / Day (${maxDailyHoursInput})`,
+            breaks: (sched, metrics) => metrics.maxDailySpanMinutes > maxDailyMinutes
+        },
+        maxConsecutiveMinutesLimit !== null && {
+            label: `Max Class Hours in a Row (${maxConsecutiveHoursInput})`,
+            breaks: (sched, metrics) => metrics.maxConsecutiveMinutes > maxConsecutiveMinutesLimit
+        }
+    ].filter(Boolean);
+
     const evaluated = [];
+    const rejected = []; // limits broken by each rejected schedule
     validSchedules.forEach(sched => {
-        // Time window filters (Must Start After / Must Finish By)
-        if (minStartMinutes !== null && sched.some(s => s.startMinutes < minStartMinutes)) return;
-        if (maxEndMinutes !== null && sched.some(s => s.endMinutes > maxEndMinutes)) return;
-
         const metrics = getScheduleMetrics(sched);
-        
-        // Max Daily School Hours filter
-        if (maxDailyMinutes !== null && metrics.maxDailySpanMinutes > maxDailyMinutes) return;
+        const broken = limits.filter(limit => limit.breaks(sched, metrics));
 
-        // Max Consecutive Class Hours (gap < 30m) filter
-        if (maxConsecutiveMinutesLimit !== null && metrics.maxConsecutiveMinutes > maxConsecutiveMinutesLimit) return;
-
-        evaluated.push({ schedule: sched, metrics });
+        if (broken.length > 0) {
+            rejected.push(broken);
+        } else {
+            evaluated.push({ schedule: sched, metrics });
+        }
     });
 
     if (evaluated.length === 0) {
-        alert("No schedules found matching your strict daily hours, consecutive class limits, or time window constraints.");
+        clearResults();
+        showMessage(
+            resultsMessage,
+            `Your limits ruled out every schedule (${rejected.length} without overlaps).`,
+            describeLimits(limits, rejected)
+        );
         return;
     }
+
+    hideMessage(resultsMessage);
 
     const maxGap = Math.max(1, ...evaluated.map(e => e.metrics.totalGapMinutes));
     const maxSpan = Math.max(1, ...evaluated.map(e => e.metrics.totalSpanMinutes));
@@ -391,6 +523,43 @@ function generateSchedules() {
     navControls.classList.remove("hidden");
     metricsBar.classList.remove("hidden");
     displaySchedule(0);
+}
+
+// One line per limit that rejected something, plus what to do about it
+function describeLimits(limits, rejected) {
+    const lines = [];
+    let anySingleFix = false;
+
+    limits.forEach(limit => {
+        const count = rejected.filter(broken => broken.includes(limit)).length;
+        if (count === 0) return;
+
+        const onlyThis = rejected.filter(broken => broken.length === 1 && broken[0] === limit).length;
+        let line = `${limit.label} ruled out ${count === rejected.length ? "all" : count} of ${rejected.length}.`;
+        if (onlyThis > 0) {
+            anySingleFix = true;
+            line += ` Loosening only this limit could allow up to ${onlyThis}.`;
+        }
+        lines.push(line);
+    });
+
+    if (!anySingleFix) {
+        lines.push("Changing one limit is not enough. Loosen two or more.");
+    }
+    return lines;
+}
+
+// Pairs of courses where every section of one overlaps every section of the other
+function findCourseConflicts(activeCourses) {
+    const lines = [];
+    activeCourses.forEach((a, i) => {
+        activeCourses.slice(i + 1).forEach(b => {
+            if (a.sections.every(sec => b.sections.every(other => hasConflict(sec, [other])))) {
+                lines.push(`${a.name} and ${b.name} always overlap.`);
+            }
+        });
+    });
+    return lines.length > 0 ? lines : ["The conflict involves three or more courses. Try unchecking one."];
 }
 
 function hasConflict(newSec, currentSched) {
@@ -431,27 +600,14 @@ function getScheduleMetrics(sched) {
                 maxDailySpanMinutes = daySpan;
             }
 
-            // Calculate consecutive blocks (gaps < 30 mins)
-            let currentBlockDuration = 0;
+            // Time in a row: gaps under 30 mins don't break a block and count toward it
+            let blockStart = firstStart;
             dayClasses.forEach((c, idx) => {
-                const duration = c.endMinutes - c.startMinutes;
-                if (idx === 0) {
-                    currentBlockDuration = duration;
-                } else {
-                    const gap = c.startMinutes - dayClasses[idx - 1].endMinutes;
-                    if (gap < 30) {
-                        currentBlockDuration += duration;
-                    } else {
-                        if (currentBlockDuration > maxConsecutiveMinutes) {
-                            maxConsecutiveMinutes = currentBlockDuration;
-                        }
-                        currentBlockDuration = duration;
-                    }
+                if (idx > 0 && c.startMinutes - dayClasses[idx - 1].endMinutes >= 30) {
+                    blockStart = c.startMinutes;
                 }
+                maxConsecutiveMinutes = Math.max(maxConsecutiveMinutes, c.endMinutes - blockStart);
             });
-            if (currentBlockDuration > maxConsecutiveMinutes) {
-                maxConsecutiveMinutes = currentBlockDuration;
-            }
 
             for (let i = 0; i < dayClasses.length - 1; i++) {
                 const gap = dayClasses[i + 1].startMinutes - dayClasses[i].endMinutes;
@@ -504,25 +660,48 @@ function calculateNormalizedScore(metrics, maxGap, maxSpan, weightGap, weightSpa
 // RENDERING FUNCTIONS
 // ==========================================
 
-function renderEmptyGrid() {
+// Draws the weekly grid, widening it past the default hours if a class needs it
+function renderGrid(schedule = []) {
     gridBody.innerHTML = "";
+
+    const startHour = Math.min(START_HOUR, ...schedule.map(s => Math.floor(s.startMinutes / 60)));
+    const endHour = Math.max(END_HOUR, ...schedule.map(s => Math.ceil(s.endMinutes / 60)));
     
     const timeCol = document.createElement("div");
     timeCol.className = "time-column";
-    for (let h = START_HOUR; h < END_HOUR; h++) {
+    for (let h = startHour; h < endHour; h++) {
         const label = document.createElement("div");
         label.className = "time-slot-label";
-        label.textContent = `${h % 12 === 0 ? 12 : h % 12} ${h >= 12 ? 'PM' : 'AM'}`;
+        label.textContent = `${h % 12 === 0 ? 12 : h % 12} ${h % 24 >= 12 ? 'PM' : 'AM'}`;
         timeCol.appendChild(label);
     }
     gridBody.appendChild(timeCol);
 
     const days = ["M", "T", "W", "Th", "F"];
-    days.forEach((day, idx) => {
+    const pxPerMinute = HOUR_HEIGHT / 60;
+
+    days.forEach((day, dayIdx) => {
         const dayCol = document.createElement("div");
         dayCol.className = "day-column";
-        dayCol.style.gridColumn = `${idx + 2}`;
-        dayCol.style.height = `${(END_HOUR - START_HOUR) * HOUR_HEIGHT}px`;
+        dayCol.style.gridColumn = `${dayIdx + 2}`;
+        dayCol.style.height = `${(endHour - startHour) * HOUR_HEIGHT}px`;
+
+        const dayClasses = schedule.filter(s => s.days.includes(day));
+        dayClasses.forEach(item => {
+            const block = document.createElement("div");
+            block.className = "class-block";
+            block.style.backgroundColor = item.color;
+
+            const topPx = (item.startMinutes - (startHour * 60)) * pxPerMinute;
+            const heightPx = (item.endMinutes - item.startMinutes) * pxPerMinute;
+
+            block.style.top = `${topPx}px`;
+            block.style.height = `${Math.max(heightPx, 36)}px`;
+            block.innerHTML = `<strong>${item.courseName}</strong> · ${item.name}<br>${formatDisplayTime(item.startMinutes)} - ${formatDisplayTime(item.endMinutes)}`;
+
+            dayCol.appendChild(block);
+        });
+
         gridBody.appendChild(dayCol);
     });
 }
@@ -536,43 +715,5 @@ function displaySchedule(index) {
     const totalGapHours = (metrics.totalGapMinutes / 60).toFixed(1);
     const maxConsecutiveHours = (metrics.maxConsecutiveMinutes / 60).toFixed(1);
     metricsBar.textContent = `Gaps: ${totalGapHours} hrs | Max in Row: ${maxConsecutiveHours} hrs | Free Days: ${metrics.freeDays}`;
-    gridBody.innerHTML = "";
-    
-    const timeCol = document.createElement("div");
-    timeCol.className = "time-column";
-    for (let h = START_HOUR; h < END_HOUR; h++) {
-        const label = document.createElement("div");
-        label.className = "time-slot-label";
-        label.textContent = `${h % 12 === 0 ? 12 : h % 12} ${h >= 12 ? 'PM' : 'AM'}`;
-        timeCol.appendChild(label);
-    }
-    gridBody.appendChild(timeCol);
-
-    const days = ["M", "T", "W", "Th", "F"];
-    const pxPerMinute = HOUR_HEIGHT / 60;
-
-    days.forEach((day, dayIdx) => {
-        const dayCol = document.createElement("div");
-        dayCol.className = "day-column";
-        dayCol.style.gridColumn = `${dayIdx + 2}`;
-        dayCol.style.height = `${(END_HOUR - START_HOUR) * HOUR_HEIGHT}px`;
-
-        const dayClasses = schedule.filter(s => s.days.includes(day));
-        dayClasses.forEach(item => {
-            const block = document.createElement("div");
-            block.className = "class-block";
-            block.style.backgroundColor = item.color;
-
-            const topPx = (item.startMinutes - (START_HOUR * 60)) * pxPerMinute;
-            const heightPx = (item.endMinutes - item.startMinutes) * pxPerMinute;
-
-            block.style.top = `${topPx}px`;
-            block.style.height = `${Math.max(heightPx, 36)}px`;
-            block.innerHTML = `<strong>${item.courseName}</strong> · ${item.name}<br>${formatDisplayTime(item.startMinutes)} - ${formatDisplayTime(item.endMinutes)}`;
-
-            dayCol.appendChild(block);
-        });
-
-        gridBody.appendChild(dayCol);
-    });
+    renderGrid(schedule);
 }

@@ -421,3 +421,79 @@ select {
     width: 16px;
     height: 16px;
 }
+/* Section header, remove button, and day shortcuts */
+.section-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.section-header .section-name {
+    flex: 1;
+    min-width: 0;
+}
+
+.remove-section-btn {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    background: none;
+    border: none;
+    border-radius: 4px;
+    color: var(--danger);
+    font-size: 1.1rem;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.remove-section-btn:hover {
+    background: #fef2f2;
+}
+
+/* A course needs at least one section */
+.section-input-group:only-of-type .remove-section-btn {
+    display: none;
+}
+
+.day-presets {
+    display: flex;
+    gap: 6px;
+    margin: 10px 0;
+}
+
+.day-preset {
+    flex: 1;
+    padding: 5px 8px;
+    background: #fff;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    color: var(--secondary);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.day-preset.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+}
+
+.day-presets + .day-picker {
+    margin-top: 0;
+}
+
+/* On-page messages */
+.message {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: var(--radius);
+    color: #991b1b;
+    font-size: 0.85rem;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+}
+
+.message ul {
+    margin: 4px 0 0 18px;
+}

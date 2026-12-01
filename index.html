@@ -22,28 +22,9 @@
                         <input type="text" id="course-name" placeholder="e.g. MATH 101" required>
                     </div>
 
-                    <div id="sections-container">
-                        <label>Section Options</label>
-                        <div class="section-input-group">
-                            <input type="text" class="section-name" placeholder="Section (e.g. A or Lab 1)">
-                            <div class="day-picker">
-                                <label><input type="checkbox" value="M"> M</label>
-                                <label><input type="checkbox" value="T"> T</label>
-                                <label><input type="checkbox" value="W"> W</label>
-                                <label><input type="checkbox" value="Th"> Th</label>
-                                <label><input type="checkbox" value="F"> F</label>
-                            </div>
-                            <div class="time-picker">
-                                <input type="time" class="start-time" step="900" value="08:00" required>
-                                <select class="duration-select">
-                                    <option value="50" selected>50 min</option>
-                                    <option value="75">1 hr 15 min</option>
-                                    <option value="110">1 hr 50 min</option>
-                                </select>
-                                <span class="end-time-badge">9:15 AM</span>
-                            </div>
-                        </div>
-                    </div>
+                    <div id="sections-container"></div>
+
+                    <div id="form-message" class="message hidden" role="alert"></div>
 
                     <div class="button-row">
                         <button type="button" id="add-meeting-btn" class="btn btn-secondary">+ Add Section</button>
@@ -115,6 +96,8 @@
                         <button id="next-schedule" class="btn btn-small">Next &rarr;</button>
                     </div>
                 </div>
+
+                <div id="results-message" class="message hidden" role="alert"></div>
 
                 <div id="schedule-metrics" class="metrics-bar hidden"></div>
 
