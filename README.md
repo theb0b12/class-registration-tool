@@ -11,4 +11,4 @@ A client-side web application for building and ranking conflict-free university 
 
 ## Usage
 
-Open `index.html` directly in a web browser or host the static files on any web server (such as GitHub Pages).
+Open [the website](https://theb0b12.github.io/class-registration-tool/) to test it for yourself!
