@@ -695,9 +695,7 @@ function calculateNormalizedScore(metrics, maxGap, maxSpan, weightGap, weightSpa
     return score;
 }
 
-// ==========================================
 // RENDERING FUNCTIONS
-// ==========================================
 
 // Draws the weekly grid, widening it past the default hours if a class needs it
 function renderGrid(schedule = []) {
